@@ -1,0 +1,5 @@
+*.EFI
+*.img
+*.o
+*.bin
+*.elf

@@ -1,0 +1,176 @@
+.TH JOS 1 "2026" "JOS 0.1" "JOS Manual"
+.SH NAME
+JOS \- a tiny UEFI shell that boots from a USB key
+.SH SYNOPSIS
+Boot the key. No arguments \(em JOS starts an interactive prompt:
+.PP
+.B JOS>
+.SH DESCRIPTION
+JOS is a bare-metal UEFI application
+.RB ( BOOTX64.EFI )
+that runs directly on firmware Boot and Runtime Services. It has
+.B no kernel:
+no processes, no fork/exec, no syscalls, no libc. Every builtin calls
+firmware protocols directly. It boots on any UEFI machine from a
+GPT+ESP USB, with the app at
+.IR EFI/BOOT/BOOTX64.EFI .
+.PP
+On start it shows a brief blue boot splash (proves the display is on),
+clears the firmware logo, prints a green "JOS" ASCII banner and
+"Hello OS by Jo", then an interactive prompt with oh-my-zsh style inline
+autosuggestions.
+.SH BUILTINS
+.TP
+.B help
+List builtins.
+.TP
+.B echo \fITEXT\fR
+Print TEXT.
+.TP
+.B clear
+Clear the screen.
+.TP
+.B ver
+Print version string.
+.TP
+.B ls
+List files in the root of the boot USB (EFI Simple File System Protocol).
+.TP
+.B cat \fIFILE\fR
+Print a file from the boot USB, treated as ASCII text.
+.TP
+.B write \fIFILE TEXT\fR
+Create or overwrite FILE on the USB with TEXT (persists across reboots).
+.TP
+.B rm \fIFILE\fR
+Delete a file from the USB.
+.TP
+.B mkdir \fIDIR\fR
+Create a directory (EFI_FILE_DIRECTORY) in the current directory.
+.TP
+.B cd \fR[\fIDIR\fR]
+Change directory. \fBcd ..\fR goes up; \fBcd\fR or \fBcd /\fR returns to
+root. File builtins operate relative to the current directory.
+.TP
+.B touch \fIFILE\fR
+Create an empty file.
+.TP
+.B grep \fIPATTERN FILE\fR
+Print lines of FILE containing the substring PATTERN.
+.TP
+.B wc \fIFILE\fR
+Print line, word, and byte counts of FILE.
+.TP
+.B head \fIFILE\fR
+Print the first 10 lines of FILE.
+.TP
+.B hexdump \fIFILE\fR
+Print a hex dump of FILE (16 bytes per line with ASCII).
+.TP
+.B uname
+Print "JOS 0.1 x86_64 UEFI".
+.TP
+.B whoami
+Print "root".
+.TP
+.B pwd
+Print the current directory path.
+.TP
+.B mem
+Print free RAM in MB (EfiConventionalMemory from GetMemoryMap).
+.TP
+.B cpu \fR|\fB fetch
+Fastfetch-style panel: ASCII logo plus OS, firmware vendor, CPU brand
+(CPUID), logical cores, free RAM, resolution, and RTC date/time.
+.TP
+.B date
+Print the current date and time (RuntimeServices->GetTime).
+.TP
+.B pci
+Enumerate PCI devices via config space (ports 0xCF8/0xCFC); prints
+.IR bus:dev.fn " " vendor:device .
+.TP
+.B smbios
+Print SMBIOS/DMI hardware data (Motherboard, BIOS, RAM).
+.TP
+.B matrix
+Full-screen "Matrix" rain in the largest text mode. Any key exits.
+.TP
+.B snake
+Framebuffer snake game. Arrow keys steer; edges wrap; self-collision
+loses. Board full wins. Result holds 5 s, then clears. ESC quits.
+.TP
+.B gfx \fR[\fIMODE\fR]
+Graphics via Graphics Output Protocol. Auto-detects the current
+resolution.
+.I MODE
+= red green blue purple white yellow cyan orange | rainbow | mandel |
+life | bliss | clean. No arg = blue. mandel draws a Mandelbrot set; life
+runs Conway's Game of Life; bliss is a Windows-XP wallpaper gag; clean
+resets to the shell. For fills, any key returns to the shell.
+.TP
+.B reboot
+Cold-reset the machine (RuntimeServices->ResetSystem).
+.TP
+.B sudo
+Prints why it cannot exist (no kernel, users, or processes).
+.SH KEYS
+.TP
+.B Enter
+Run the typed line (not the suggestion).
+.TP
+.B Tab \fRor\fB Right
+Accept the inline autosuggestion.
+.TP
+.B Up / Down
+Recall command history (last 8).
+.TP
+.B Backspace
+Delete last character.
+.SH BUILD
+.TP
+.B make
+Legacy BIOS boot sector (jos.img, reference only).
+.TP
+.B make BOOTX64.EFI
+Compile the UEFI app (clang, lld-link).
+.TP
+.B make usb.img
+GPT disk image with an ESP holding the app and a sample jos.txt.
+.TP
+.B make run-uefi
+Boot usb.img in QEMU with OVMF firmware.
+.TP
+.B make clean
+Remove build artifacts.
+.SH INSTALL
+Write the disk image to the USB. This DESTROYS the key's data; target
+the whole device (e.g. /dev/sda), not a partition:
+.PP
+.RS
+.nf
+sudo dd if=usb.img of=/dev/sda bs=1M conv=fsync status=progress
+sync
+.fi
+.RE
+.SH BOOT
+Boot the target in UEFI mode (not Legacy/CSM). Disable Fast Boot so
+the USB is initialized. Press the boot-menu key (MSI: F11) and choose
+the "UEFI:" USB entry. If the app is unsigned, disable Secure Boot.
+.SH LIMITATIONS
+.IP \(bu 2
+Legacy BIOS-only machines will not boot the UEFI key. A raw-FAT
+"superfloppy" USB is also rejected by picky firmware, so JOS uses
+GPT+ESP.
+.IP \(bu 2
+No kernel means no cd, pipes, redirection, or external programs
+(Forshell's fork/exec parts); those require an OS kernel.
+.IP \(bu 2
+File builtins operate on the current directory (see cd); multi-level
+paths in a single argument are resolved by firmware but not normalized
+by JOS beyond cd's own handling of "..".
+.IP \(bu 2
+gfx assumes a 32-bit BGR/RGB framebuffer; exotic pixel formats fall
+back to BGR.
+.SH AUTHOR
+Jo (Joris Suarez).

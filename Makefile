@@ -63,10 +63,39 @@ PACMAN_LIBS := libalpm.so.16 libarchive.so.13 libcrypto.so.3 libcurl.so.4 \
   libcom_err.so.2 libkrb5support.so.0 libkeyutils.so.1 libresolv.so.2 \
   libicudata.so.78 libstdc++.so.6 libgcc_s.so.1 libnss_dns.so.2
 
+# minimal X11: Xorg + fbdev (no DRM/mesa needed) + evdev (no udev daemon
+# needed) + i3 + xterm. ~30MB total - see ldd closure below. KDE would need
+# systemd/dbus/polkit + GB-scale deps, out of scope for this initramfs.
+# full ldd closure of the real Xorg ELF (/usr/lib/Xorg, not the /usr/bin/Xorg
+# wrapper *script* - ldd on a script silently yields nothing, which is why
+# an earlier pass here missed libdrm/libdbus/krb5/etc entirely).
+X11_LIBS := libblkid.so.1 libbrotlicommon.so.1 \
+  libbrotlidec.so.1 libbz2.so.1.0 libcairo.so.2 libcom_err.so.2 libdatrie.so.1 \
+  libdbus-1.so.3 libdrm.so.2 libevdev.so.2 libev.so.4 libexpat.so.1 \
+  libffi.so.8 libfontconfig.so.1 libfontenc.so.1 libfreetype.so.6 \
+  libfribidi.so.0 libgcc_s.so.1 libgio-2.0.so.0 libglib-2.0.so.0 \
+  libgmodule-2.0.so.0 libgobject-2.0.so.0 libgraphite2.so.3 \
+  libgssapi_krb5.so.2 libharfbuzz.so.0 libICE.so.6 libk5crypto.so.3 \
+  libkeyutils.so.1 libkrb5.so.3 libkrb5support.so.0 liblzma.so.5 \
+  libmount.so.1 libm.so.6 libmtdev.so.1 libncursesw.so.6 libnettle.so.9 \
+  libpango-1.0.so.0 libpangocairo-1.0.so.0 libpangoft2-1.0.so.0 \
+  libpciaccess.so.0 libpcre2-8.so.0 libpixman-1.so.0 libpng16.so.16 \
+  libresolv.so.2 libSM.so.6 libstartup-notification-1.so.0 libsystemd.so.0 \
+  libthai.so.0 libtirpc.so.3 libudev.so.1 libunwind.so.8 libutempter.so.0 \
+  libuuid.so.1 libX11.so.6 libX11-xcb.so.1 libXau.so.6 libXaw.so.7 \
+  libxcb-cursor.so.0 libxcb-icccm.so.4 libxcb-image.so.0 libxcb-keysyms.so.1 \
+  libxcb-randr.so.0 libxcb-render.so.0 libxcb-render-util.so.0 \
+  libxcb-shape.so.0 libxcb-shm.so.0 libxcb.so.1 libxcb-util.so.1 \
+  libxcb-xinerama.so.0 libxcb-xkb.so.1 libxcb-xrm.so.0 libxcvt.so.0 \
+  libXdmcp.so.6 libXext.so.6 libXfont2.so.2 libXft.so.2 libxkbcommon.so.0 \
+  libxkbcommon-x11.so.0 libXmu.so.6 libXmuu.so.1 libXpm.so.4 libXrender.so.1 \
+  libxshmfence.so.1 libXt.so.6 libyajl.so.2 libz.so.1 libxkbfile.so.1
+
 initramfs.gz: init forshell fastfetch
 	rm -rf irfs && mkdir -p irfs/proc irfs/dev irfs/sys irfs/bin irfs/lib64 \
 	  irfs/usr/share/terminfo/l irfs/usr/share/terminfo/d irfs/lib/modules \
-	  irfs/persist irfs/etc/ssl/certs
+	  irfs/persist irfs/etc/ssl/certs irfs/usr/bin irfs/tmp \
+	  irfs/usr/share/fonts/TTF irfs/root irfs/usr/lib/xorg irfs/var/log irfs/esp
 	cp init irfs/init
 	cp forshell irfs/bin/forshell
 	cp fastfetch irfs/bin/fastfetch
@@ -83,10 +112,46 @@ initramfs.gz: init forshell fastfetch
 	cp /usr/share/terminfo/d/dumb irfs/usr/share/terminfo/d/dumb
 	cp -L /usr/bin/nano irfs/bin/nano
 	cp -L /usr/bin/pacman irfs/bin/pacman
+	cp -L /usr/bin/Xorg irfs/usr/bin/Xorg
+	mkdir -p irfs/usr/lib
+	cp -L /usr/lib/Xorg irfs/usr/lib/Xorg
+	cp -L /usr/bin/i3 irfs/usr/bin/i3
+	cp -L /usr/bin/xterm irfs/usr/bin/xterm
+	cp -L /usr/bin/xinit irfs/usr/bin/xinit
+	cp -L /usr/bin/startx irfs/usr/bin/startx
+	cp -L /usr/bin/mcookie irfs/usr/bin/mcookie
+	cp -L /usr/bin/xauth irfs/usr/bin/xauth
+	cp -L /usr/bin/xkbcomp irfs/usr/bin/xkbcomp
+	cp -L /usr/bin/feh irfs/usr/bin/feh
+	cp -L /usr/lib/libbz2.so.1.0 irfs/lib64/libbz2.so.1.0
+	cp -L /usr/lib/libexif.so.12 irfs/lib64/libexif.so.12
+	cp -L /usr/lib/libImlib2.so.1 irfs/lib64/libImlib2.so.1
+	cp -L /usr/lib/libXinerama.so.1 irfs/lib64/libXinerama.so.1
+	cp -L /usr/lib/libjpeg.so.8 irfs/lib64/libjpeg.so.8
+	mkdir -p irfs/usr/lib/imlib2
+	cp -r /usr/lib/imlib2/loaders irfs/usr/lib/imlib2/loaders
+	mkdir -p irfs/usr/share/X11
+	cp -r /usr/share/xkeyboard-config-2 irfs/usr/share/xkeyboard-config-2
+	ln -sf ../xkeyboard-config-2 irfs/usr/share/X11/xkb
+	ln -sf Xorg irfs/usr/bin/X
+	for l in $(X11_LIBS); do cp -L /usr/lib/$$l irfs/lib64/$$l 2>/dev/null || true; done
+	cp -r /usr/lib/xorg/modules irfs/usr/lib/xorg/modules
+	cp -L /usr/share/fonts/TTF/DejaVuSans.ttf irfs/usr/share/fonts/TTF/DejaVuSans.ttf
+	mkdir -p irfs/etc/fonts
+	printf '<fontconfig><dir>/usr/share/fonts</dir><cachedir>/tmp/fc</cachedir></fontconfig>' > irfs/etc/fonts/fonts.conf
+	cp genxorg.sh irfs/root/genxorg.sh
+	cp setwall.sh irfs/root/setwall.sh
+	cp startgui.sh irfs/bin/startgui
+	cp xinitrc irfs/root/.xinitrc
+	cp i3config irfs/root/.i3config
+	sed -i 's#exec i3#exec i3 -c /root/.i3config#' irfs/root/.xinitrc
+	chmod +x irfs/root/.xinitrc irfs/root/genxorg.sh irfs/root/setwall.sh irfs/bin/startgui \
+	  irfs/usr/bin/Xorg irfs/usr/lib/Xorg irfs/usr/bin/i3 irfs/usr/bin/xterm irfs/usr/bin/xinit irfs/usr/bin/startx irfs/usr/bin/mcookie irfs/usr/bin/xauth irfs/usr/bin/xkbcomp irfs/usr/bin/feh
 	for l in $(PACMAN_LIBS); do cp -L /usr/lib/$$l irfs/lib64/$$l; done
 	cp -L /etc/ssl/certs/ca-certificates.crt irfs/etc/ssl/certs/ca-certificates.crt
 	cp /etc/resolv.conf irfs/etc/resolv.conf
 	printf 'hosts: files dns\n' > irfs/etc/nsswitch.conf
+	printf 'jos\n' > irfs/etc/hostname
 	printf '[options]\nRootDir = /persist\nDBPath = /persist/var/lib/pacman\nCacheDir = /persist/var/cache/pacman/pkg\nSigLevel = Never\nArchitecture = auto\n\n[core]\nServer = https://geo.mirror.pkgbuild.com/core/os/x86_64\n\n[extra]\nServer = https://geo.mirror.pkgbuild.com/extra/os/x86_64\n' > irfs/etc/pacman.conf
 	cp -L $$(command -v busybox) irfs/bin/busybox
 	for a in sh ls cat mkdir rm rmdir cp mv touch pwd echo grep sed find head tail \
@@ -95,7 +160,7 @@ initramfs.gz: init forshell fastfetch
 	         basename dirname mktemp readlink stat env printenv id free vi \
 	         udhcpc ifconfig ip ping route wget nc telnet ftpget nslookup \
 	         traceroute insmod rmmod lsmod modprobe depmod \
-	         clear reset poweroff halt shutdown reboot; do \
+	         clear reset poweroff halt shutdown reboot timeout; do \
 	    ln -sf busybox irfs/bin/$$a; \
 	done
 	zstd -dc $(KMOD_DIR)/net/core/failover.ko.zst   > irfs/lib/modules/failover.ko
@@ -103,6 +168,8 @@ initramfs.gz: init forshell fastfetch
 	zstd -dc $(KMOD_DIR)/drivers/net/virtio_net.ko.zst   > irfs/lib/modules/virtio_net.ko
 	zstd -dc $(KMOD_DIR)/drivers/usb/storage/usb-storage.ko.zst > irfs/lib/modules/usb-storage.ko
 	zstd -dc $(KMOD_DIR)/drivers/usb/storage/uas.ko.zst > irfs/lib/modules/uas.ko
+	zstd -dc $(KMOD_DIR)/fs/fat/fat.ko.zst  > irfs/lib/modules/fat.ko
+	zstd -dc $(KMOD_DIR)/fs/fat/vfat.ko.zst > irfs/lib/modules/vfat.ko
 	mkdir -p irfs/etc
 	printf '#!/bin/sh\ncase "$$1" in\nbound|renew)\n  ifconfig $$interface $$ip netmask $$subnet up\n  [ -n "$$router" ] && route add default gw $$router\n  ;;\nesac\n' > irfs/etc/udhcpc.script
 	chmod +x irfs/etc/udhcpc.script

@@ -1,0 +1,15 @@
+set $mod Mod1
+font pango:DejaVu Sans 10
+
+bindsym $mod+Return exec xterm
+bindsym $mod+Shift+q kill
+bindsym $mod+Shift+e exec i3-msg exit
+bindsym $mod+h split h
+bindsym $mod+v split v
+bindsym $mod+f fullscreen toggle
+bindsym $mod+Left focus left
+bindsym $mod+Right focus right
+bindsym $mod+Up focus up
+bindsym $mod+Down focus down
+
+exec xterm

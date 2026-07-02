@@ -1,6 +1,7 @@
 .TH JOS 1 "2026" "JOS 0.1" "JOS Manual"
 .SH NAME
-JOS \- a tiny UEFI shell that boots from a USB key
+JOS \- a tiny UEFI shell that boots from a USB key, with a chainload path
+into a real Linux desktop
 .SH SYNOPSIS
 Boot the key. No arguments \(em JOS starts an interactive prompt:
 .PP
@@ -19,10 +20,18 @@ On start it shows a brief blue boot splash (proves the display is on),
 clears the firmware logo, prints a green "JOS" ASCII banner and
 "Hello OS by Jo", then an interactive prompt with oh-my-zsh style inline
 autosuggestions.
+.PP
+JOS's own shell is intentionally minimal. The
+.B boot
+builtin is the escape hatch: it chainloads a real Linux kernel with a
+real userland (Forshell, busybox, X11) \(em see
+.B REAL LINUX
+below for what's available once you cross that line.
 .SH BUILTINS
 .TP
-.B help
-List builtins.
+.B help \fR(or\fB man\fR)
+Full two-column command reference (same content as this page's BUILTINS
+list, formatted for the 80-column console).
 .TP
 .B echo \fITEXT\fR
 Print TEXT.
@@ -34,16 +43,24 @@ Clear the screen.
 Print version string.
 .TP
 .B ls
-List files in the root of the boot USB (EFI Simple File System Protocol).
+List files in the current directory of the boot USB (EFI Simple File
+System Protocol).
 .TP
 .B cat \fIFILE\fR
-Print a file from the boot USB, treated as ASCII text.
+Print a file, treated as ASCII text.
+.TP
+.B view \fIFILE\fR
+Full-resolution image viewer (JPEG via a bundled stb_image decoder,
+rendered straight to the GOP framebuffer).
+.TP
+.B edit \fIFILE\fR
+Full-screen text editor.
 .TP
 .B write \fIFILE TEXT\fR
-Create or overwrite FILE on the USB with TEXT (persists across reboots).
+Create or overwrite FILE with TEXT (persists across reboots).
 .TP
 .B rm \fIFILE\fR
-Delete a file from the USB.
+Delete a file.
 .TP
 .B mkdir \fIDIR\fR
 Create a directory (EFI_FILE_DIRECTORY) in the current directory.
@@ -67,6 +84,10 @@ Print the first 10 lines of FILE.
 .B hexdump \fIFILE\fR
 Print a hex dump of FILE (16 bytes per line with ASCII).
 .TP
+.B run \fIFILE\fR
+Execute a tiny in-house assembly-like script language from FILE (JOS's
+own bytecode interpreter, unrelated to real x86 assembly).
+.TP
 .B uname
 Print "JOS 0.1 x86_64 UEFI".
 .TP
@@ -88,10 +109,20 @@ Print the current date and time (RuntimeServices->GetTime).
 .TP
 .B pci
 Enumerate PCI devices via config space (ports 0xCF8/0xCFC); prints
-.IR bus:dev.fn " " vendor:device .
+.IR bus:dev.fn " " vendor:device
+with a built-in vendor-ID name table (20+ vendors: Intel, VIA, Marvell,
+JMicron, TI, Renesas, MediaTek, Qualcomm, Aquantia, ASPEED, SiS, ...).
+.TP
+.B usb
+Enumerate USB devices via EFI_USB_IO_PROTOCOL; prints vendor/product/
+class IDs and a guessed device class (HID, hub, wireless, ...).
 .TP
 .B smbios
-Print SMBIOS/DMI hardware data (Motherboard, BIOS, RAM).
+Print SMBIOS/DMI hardware data (motherboard, BIOS, RAM).
+.TP
+.B fan
+Walk the SMBIOS table for cooling-device entries (fan presence/speed,
+where the firmware exposes it).
 .TP
 .B matrix
 Full-screen "Matrix" rain in the largest text mode. Any key exits.
@@ -109,17 +140,28 @@ life | bliss | clean. No arg = blue. mandel draws a Mandelbrot set; life
 runs Conway's Game of Life; bliss is a Windows-XP wallpaper gag; clean
 resets to the shell. For fills, any key returns to the shell.
 .TP
+.B gui
+Native UEFI GUI demo: a draggable window (titlebar, drop shadow, close
+button) driven by EFI_SIMPLE_POINTER_PROTOCOL (real mouse, real GOP
+double-buffered rendering). ESC or the close button exits. No kernel
+involved \(em this is JOS's own compositor, separate from the X11
+desktop under \fBboot\fR.
+.TP
 .B boot
 Chainload a real OS. Reads \fIlinux.efi\fR (a Unified Kernel Image \(em
 kernel, initramfs, and cmdline in one PE) from the ESP and hands off with
 BootServices LoadImage/StartImage, turning JOS into a UEFI bootloader for
 a genuine Linux/UNIX userland. Build the UKI with \fBmake linux.efi\fR.
+See REAL LINUX below.
 .TP
 .B reboot
 Cold-reset the machine (RuntimeServices->ResetSystem).
 .TP
 .B sudo
-Prints why it cannot exist (no kernel, users, or processes).
+Prints why it cannot exist in JOS's own shell (no kernel, users, or
+processes). Works for real once you \fBboot\fR into Linux (well \(em
+there's no sudo binary bundled, but the shell there already runs as
+root).
 .SH KEYS
 .TP
 .B Enter
@@ -133,6 +175,69 @@ Recall command history (last 8).
 .TP
 .B Backspace
 Delete last character.
+.SH REAL LINUX (via boot)
+.B boot
+chainloads the actual Arch Linux kernel with a custom PID 1
+.RI ( init.c ,
+freestanding, no libc) that mounts /proc, /dev, /sys, /dev/pts, then
+fork+execs a real shell. There is a kernel here: real processes, real
+fork/exec/pipes, real dynamic linking.
+.TP
+.B The shell
+PID 1 execs \fBForshell\fR (a real C shell project, dynamically linked
+against readline/ncursesw). Its own builtins are just
+.BR cd ", " help ", " exit ", " hist ;
+everything else \(em ls, cat, mkdir, grep, nano, vi, ifconfig, ping,
+udhcpc, fastfetch, poweroff, ... \(em is a real external program found
+via fork/execvp over $PATH, exactly like a normal Linux shell. If
+Forshell's binary is missing or exec fails, init.c falls back to a tiny
+built-in rescue shell so the console is never left dead.
+.TP
+.B Coreutils
+Real userland tools come from a bundled busybox (~40 applets symlinked
+into /bin: ls, cat, mkdir, rm, grep, sed, find, tar, gzip, chmod, mount,
+ps, kill, timeout, and networking tools). \fBnano\fR is also bundled
+(the real GNU nano, dynamically linked, needs LD_LIBRARY_PATH=/lib64
+since there's no ld.so.cache in this initramfs and nano ships no rpath).
+.TP
+.B Networking
+udhcpc + ifconfig + a hand-written bound-script
+.RI ( /etc/udhcpc.script )
+bring up DHCP. The virtio_net kernel module (plus its net_failover and
+failover dependencies) is bundled and decompressed at build time for the
+QEMU test path; real hardware needs whichever module matches its actual
+NIC instead \(em swap the module list in the Makefile.
+.TP
+.B Persistent storage
+A 256 MiB ext4 partition
+.RI ( PERSIST_MB
+in the Makefile) sits after the ESP on the same key. init.c mounts it at
+/persist if found, and it's pacman's RootDir/DBPath/CacheDir \(em real
+package installs that survive a reboot, network permitting.
+.TP
+.B startgui
+A shell command (busybox script) that: detects the real keyboard/mouse
+event nodes by capability (a real keyboard's /proc/bus/input/devices
+block has a LED= line; a real mouse has a REL= line \(em far more
+reliable than assuming fixed event numbers, which differ between QEMU
+and real hardware and even between reboots), generates /etc/xorg.conf
+forcing the \fBfbdev\fR video driver and \fBevdev\fR input drivers (no
+DRM/mesa, no udev daemon needed), picks a random wallpaper via
+\fBfeh --bg-fill\fR from anywhere under /esp or /persist (drop image
+files onto the key's FAT32 partition from any OS \(em exact path
+doesn't matter, it's found recursively), then execs \fBstartx\fR into
+\fBi3\fR (a full window manager: Alt+Enter new xterm, Alt+Shift+Q close,
+Alt+F fullscreen, Alt+Shift+E exit).
+.TP
+.B Device detection
+The USB key is not reliably /dev/sda on real hardware \(em a laptop's
+own internal drive usually enumerates first, pushing the key to sdb or
+later. init.c's \fBtry_mount_by_marker()\fR probes sda..sde x partitions
+1/2, mounts each candidate, and keeps it only if a file/dir we know we
+shipped is actually there (/esp/jos.txt, /persist/var/lib/pacman);
+otherwise it unmounts and tries the next candidate. Verified in QEMU by
+deliberately attaching a decoy first disk to force the real key onto
+sdb.
 .SH BUILD
 .TP
 .B make
@@ -141,8 +246,32 @@ Legacy BIOS boot sector (jos.img, reference only).
 .B make BOOTX64.EFI
 Compile the UEFI app (clang, lld-link).
 .TP
+.B make forshell
+Compile Forshell from \fI$(FORSHELL_SRC)/main.c\fR (default
+.IR /home/joris/Projects/github-audit/repos/Forshell ),
+dynamically linked with an rpath of /lib64 so it finds its bundled libs
+in the initramfs without a system ld.so.cache.
+.TP
+.B make init
+Compile init.c: static, \-nostdlib, \-ffreestanding. Has a hand-written
+_start trampoline (16-byte stack realignment) because the kernel enters
+it with no CALL instruction \(em without that, GCC's \-O2 SSE-aligned
+stores (movaps) fault with #GP the moment they run.
+.TP
+.B make initramfs.gz
+Packs init, forshell, busybox (+ ~40 symlinked applets), nano, feh,
+Xorg + i3 + xterm + their full library closures, xkeyboard-config data,
+kernel modules (usb-storage, uas, fat, vfat, virtio_net + deps), and the
+gen/start GUI scripts into a cpio+gzip initramfs.
+.TP
+.B make linux.efi
+Objcopies the kernel + initramfs + cmdline into a systemd-boot stub as a
+Unified Kernel Image. VMAs are hardcoded for that stub's image base; if
+the stub is rebuilt with a different base, use \fBukify\fR instead.
+.TP
 .B make usb.img
-GPT disk image with an ESP holding the app and a sample jos.txt.
+GPT disk image: ESP (BOOTX64.EFI + linux.efi + sample files) followed by
+the ext4 persist partition.
 .TP
 .B make run-uefi
 Boot usb.img in QEMU with OVMF firmware.
@@ -159,6 +288,14 @@ sudo dd if=usb.img of=/dev/sda bs=1M conv=fsync status=progress
 sync
 .fi
 .RE
+.PP
+Do not unplug the key mid-write \(em interrupting \fBdd\fR (rather than
+letting a slow/failing drive finish) is what causes
+.B "fsync failed: Input/output error" .
+A drive's reported copy speed under \fBstatus=progress\fR is the page
+cache, not real NAND write speed; \fBconv=fsync\fR blocks at the end for
+the real flush, which is where a slow key visibly stalls. That's normal
+on cheap flash \(em let it finish.
 .SH BOOT
 Boot the target in UEFI mode (not Legacy/CSM). Disable Fast Boot so
 the USB is initialized. Press the boot-menu key (MSI: F11) and choose
@@ -169,8 +306,9 @@ Legacy BIOS-only machines will not boot the UEFI key. A raw-FAT
 "superfloppy" USB is also rejected by picky firmware, so JOS uses
 GPT+ESP.
 .IP \(bu 2
-No kernel means no cd, pipes, redirection, or external programs
-(Forshell's fork/exec parts); those require an OS kernel.
+JOS's own native shell has no kernel: no cd\-into\-a\-process, pipes,
+redirection, or external programs. That's what \fBboot\fR is for \(em
+once chainloaded, Forshell gets all of that for real.
 .IP \(bu 2
 File builtins operate on the current directory (see cd); multi-level
 paths in a single argument are resolved by firmware but not normalized
@@ -178,5 +316,11 @@ by JOS beyond cd's own handling of "..".
 .IP \(bu 2
 gfx assumes a 32-bit BGR/RGB framebuffer; exotic pixel formats fall
 back to BGR.
+.IP \(bu 2
+KDE/full desktop environments are out of scope: they assume systemd,
+dbus, and polkit, none of which this initramfs provides, and their real
+transitive dependency closure runs into the hundreds of MB to low GB \(em
+disproportionate for what a minimal X11 + i3 + xterm setup (~40 MB)
+already covers.
 .SH AUTHOR
 Jo (Joris Suarez).

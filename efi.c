@@ -1727,8 +1727,13 @@ static void cmd_help(void) {
     print(u"  pci      List all PCI devices            snake    Play text-mode snake\r\n");
     print(u"  usb      Scan & list USB devices         gui      Graphical Interface\r\n");
     print(u"  smbios   SMBIOS/DMI hardware info        fan      Detect cooling fans\r\n");
-    print(u"  date     Show UEFI RTC time            \r\n");
-    print(u"  reboot   Reboot system                   shutdown Power off computer\r\n");
+    print(u"  date     Show UEFI RTC time              reboot   Reboot system\r\n");
+    print(u"  shutdown Power off computer\r\n");
+    print(u"\r\n");
+    print(u" [REAL LINUX]\r\n");
+    print(u"  boot     Chainload real Linux (kernel+Forshell+busybox+X11/i3).\r\n");
+    print(u"           Inside: startgui launches the desktop (random wallpaper\r\n");
+    print(u"           via /esp or /persist, i3 window manager, xterm).\r\n");
     print(u"=============================================================================\r\n");
 }
 

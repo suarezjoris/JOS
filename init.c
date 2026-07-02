@@ -33,6 +33,7 @@ static i64 sys(i64 n, i64 a, i64 b, i64 c, i64 d, i64 e, i64 f) {
 #define SYS_getdents64 217
 #define O_DIRECTORY 0200000
 #define SYS_execve 59
+#define SYS_umount2 166
 #define SYS_finit_module 313
 #define SYS_nanosleep 35
 
@@ -47,6 +48,36 @@ static int load_module(const char *path) {
     i64 r = sys(SYS_finit_module, fd, (i64)"", 0, 0, 0, 0);
     sys(SYS_close, fd, 0, 0, 0, 0, 0);
     return (int)r;
+}
+static int exists(const char *path) {
+    int fd = sys(SYS_open, (i64)path, 0, 0, 0, 0, 0);
+    if (fd < 0) return 0;
+    sys(SYS_close, fd, 0, 0, 0, 0, 0);
+    return 1;
+}
+/* A laptop's own internal drive means the USB key isn't reliably /dev/sda -
+ * could be sdb, sdc, whatever enumerates after it. Try each candidate,
+ * mount, and keep it only if a file we know we shipped is actually there;
+ * otherwise unmount and try the next. Same fix as genxorg's event-node
+ * detection: verify by content, don't assume a fixed device name. */
+static int try_mount_by_marker(const char *mnt, const char *fstype, const char *marker) {
+    static const char *letters[] = { "sda", "sdb", "sdc", "sdd", "sde", 0 };
+    static const char *nums[]    = { "1", "2", 0 };
+    char dev[16];
+    for (int li = 0; letters[li]; li++) {
+        for (int ni = 0; nums[ni]; ni++) {
+            int p = 0;
+            dev[p++] = '/'; dev[p++] = 'd'; dev[p++] = 'e'; dev[p++] = 'v'; dev[p++] = '/';
+            for (const char *c = letters[li]; *c; c++) dev[p++] = *c;
+            for (const char *c = nums[ni];    *c; c++) dev[p++] = *c;
+            dev[p] = 0;
+            if (sys(SYS_mount, (i64)dev, (i64)mnt, (i64)fstype, 0, 0, 0) == 0) {
+                if (exists(marker)) return 1;
+                sys(SYS_umount2, (i64)mnt, 0, 0, 0, 0, 0);
+            }
+        }
+    }
+    return 0;
 }
 
 static u64 slen(const char *s) { u64 n = 0; while (s[n]) n++; return n; }
@@ -132,6 +163,8 @@ static void __attribute__((used, noinline)) real_main(void) {
     sys(SYS_mount, (i64)"proc", (i64)"/proc", (i64)"proc", 0, 0, 0);
     sys(SYS_mount, (i64)"dev",  (i64)"/dev",  (i64)"devtmpfs", 0, 0, 0);
     sys(SYS_mount, (i64)"sys",  (i64)"/sys",  (i64)"sysfs", 0, 0, 0);
+    sys(SYS_mkdir, (i64)"/dev/pts", 0755, 0, 0, 0, 0);   /* xterm et al need PTYs */
+    sys(SYS_mount, (i64)"devpts", (i64)"/dev/pts", (i64)"devpts", 0, 0, 0);
 
     int fd = sys(SYS_open, (i64)"/dev/console", 2 /*O_RDWR*/, 0, 0, 0, 0);
     sys(SYS_dup2, fd, 0, 0, 0, 0, 0);
@@ -144,18 +177,24 @@ static void __attribute__((used, noinline)) real_main(void) {
     puts(u.sysname); puts(" "); puts(u.release); puts(" "); puts(u.machine);
     puts("  PID "); putn(sys(SYS_getpid, 0, 0, 0, 0, 0, 0)); puts(" (init)\n");
 
-    /* USB mass-storage drivers, then the persistent partition on the same
-     * key JOS booted from (RootDir for pacman.conf below). Retries: the
-     * block device can take a moment to enumerate after the driver loads. */
+    /* USB mass-storage drivers, then the persistent + ESP partitions on the
+     * same key JOS booted from. Retries: the block device can take a moment
+     * to enumerate after the driver loads, and on a laptop with its own
+     * internal drive the key may not be /dev/sda at all - try_mount_by_marker
+     * probes candidates and confirms by content, not by assumed name. */
     load_module("/lib/modules/usb-storage.ko");
     load_module("/lib/modules/uas.ko");
-    int persist_ok = 0;
-    for (int i = 0; i < 15; i++) {
-        if (sys(SYS_mount, (i64)"/dev/sda2", (i64)"/persist", (i64)"ext4", 0, 0, 0) == 0) { persist_ok = 1; break; }
-        sleep_ms(300);
+    load_module("/lib/modules/fat.ko");
+    load_module("/lib/modules/vfat.ko");
+    int persist_ok = 0, esp_ok = 0;
+    for (int i = 0; i < 15 && !(persist_ok && esp_ok); i++) {
+        if (!persist_ok) persist_ok = try_mount_by_marker("/persist", "ext4", "/persist/var/lib/pacman");
+        if (!esp_ok)      esp_ok    = try_mount_by_marker("/esp", "vfat", "/esp/jos.txt");
+        if (!(persist_ok && esp_ok)) sleep_ms(300);
     }
     puts(persist_ok ? "persistent storage mounted at /persist\n"
                      : "no persistent storage found - pacman installs won't survive reboot\n");
+    puts(esp_ok ? "ESP mounted at /esp\n" : "no ESP found\n");
 
     /* prove real processes: fork a child */
     i64 pid = sys(SYS_fork, 0, 0, 0, 0, 0, 0);
@@ -172,7 +211,7 @@ static void __attribute__((used, noinline)) real_main(void) {
         /* LD_LIBRARY_PATH: no ld.so.cache in this initramfs, and prebuilt
          * binaries like nano ship with no rpath, so point the loader at
          * /lib64 directly. Inherited by every child Forshell spawns. */
-        char *envp[] = { "TERM=linux", "HOME=/", "PATH=/persist/usr/bin:/bin",
+        char *envp[] = { "TERM=linux", "HOME=/root", "PATH=/persist/usr/bin:/usr/bin:/bin",
                           "LD_LIBRARY_PATH=/persist/usr/lib:/lib64", 0 };
         sys(SYS_execve, (i64)"/bin/forshell", (i64)argv, (i64)envp, 0, 0, 0);
         puts("exec /bin/forshell failed, dropping to rescue shell\n");

@@ -109,6 +109,12 @@ life | bliss | clean. No arg = blue. mandel draws a Mandelbrot set; life
 runs Conway's Game of Life; bliss is a Windows-XP wallpaper gag; clean
 resets to the shell. For fills, any key returns to the shell.
 .TP
+.B boot
+Chainload a real OS. Reads \fIlinux.efi\fR (a Unified Kernel Image \(em
+kernel, initramfs, and cmdline in one PE) from the ESP and hands off with
+BootServices LoadImage/StartImage, turning JOS into a UEFI bootloader for
+a genuine Linux/UNIX userland. Build the UKI with \fBmake linux.efi\fR.
+.TP
 .B reboot
 Cold-reset the machine (RuntimeServices->ResetSystem).
 .TP

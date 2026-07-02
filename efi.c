@@ -69,6 +69,8 @@ typedef EFI_STATUS (*FN_GETMMAP)(UINTN*, void*, UINTN*, UINTN*, UINT32*);
 typedef EFI_STATUS (*FN_ALLOCATEPOOL)(UINT32, UINTN, void**);
 typedef EFI_STATUS (*FN_FREEPOOL)(void*);
 typedef EFI_STATUS (*FN_HANDLEPROTO)(EFI_HANDLE, void*, void**);
+typedef EFI_STATUS (*FN_LOADIMAGE)(BOOLEAN, EFI_HANDLE, void *, void *, UINTN, EFI_HANDLE *);
+typedef EFI_STATUS (*FN_STARTIMAGE)(EFI_HANDLE, UINTN *, CHAR16 **);
 typedef EFI_STATUS (*FN_STALL)(UINTN);
 typedef EFI_STATUS (*FN_OPENPROTOCOL)(EFI_HANDLE, void *, void **, EFI_HANDLE, EFI_HANDLE, UINT32);
 typedef EFI_STATUS (*FN_LOCATEHANDLEBUFFER)(UINT32, void *, void *, UINTN *, EFI_HANDLE **);
@@ -81,7 +83,10 @@ typedef struct {
     FN_FREEPOOL     FreePool;      /* 72 */
     char _p2[72];
     FN_HANDLEPROTO HandleProtocol; /* 152 */
-    char _p3a[88];
+    char _pa[40];
+    FN_LOADIMAGE   LoadImage;      /* 200 */
+    FN_STARTIMAGE  StartImage;     /* 208 */
+    char _pb[32];
     FN_STALL       Stall;          /* 248 */
     char _p3b1[24];
     FN_OPENPROTOCOL OpenProtocol;  /* 280 */
@@ -1004,6 +1009,36 @@ static void cmd_cd(CHAR16 *arg) {
     int k = 0; while (cand[k]) { cwd[k] = cand[k]; k++; } cwd[k] = 0;
 }
 
+/* boot: chainload a real OS. linux.efi is a Unified Kernel Image
+ * (kernel+initrd+cmdline in one PE), so LoadImage+StartImage is all it takes. */
+static char kbuf[96 * 1024 * 1024];    /* ponytail: static buffer; AllocatePool if size varies */
+static void cmd_boot(void) {
+    EFI_FILE_PROTOCOL *root = open_root();      /* always from volume root */
+    if (!root) { print(u"boot: no filesystem\r\n"); return; }
+    EFI_FILE_PROTOCOL *f;
+    if (root->Open(root, &f, u"linux.efi", 1, 0) != EFI_SUCCESS) {
+        print(u"boot: linux.efi not found\r\n"); root->Close(root); return;
+    }
+    UINTN total = 0;
+    while (total < sizeof(kbuf)) {
+        UINTN n = sizeof(kbuf) - total;
+        if (f->Read(f, &n, kbuf + total) != EFI_SUCCESS || n == 0) break;
+        total += n;
+    }
+    f->Close(f); root->Close(root);
+    if (total == sizeof(kbuf)) {
+        print(u"boot: linux.efi >= kbuf size, truncated - bump kbuf\r\n"); return;
+    }
+
+    EFI_HANDLE img;
+    if (bs->LoadImage(0, image, 0, kbuf, total, &img) != EFI_SUCCESS) {
+        print(u"boot: LoadImage failed\r\n"); return;
+    }
+    print(u"booting Linux...\r\n");
+    bs->StartImage(img, 0, 0);                  /* hands off; returns only if kernel exits */
+    print(u"boot: kernel exited\r\n");
+}
+
 /* --- view (image viewer) --- */
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_NO_STDIO
@@ -1124,6 +1159,45 @@ static UINT32 pci_read(UINT32 bus, UINT32 dev, UINT32 fn, UINT32 off) {
     outl(0xCF8, 0x80000000u | (bus << 16) | (dev << 11) | (fn << 8) | (off & 0xFC));
     return inl(0xCFC);
 }
+/* common PCI vendor IDs -> short name. Full pci.ids is ~3MB, out of place
+ * for a bare-metal firmware app; this covers what actually shows up on
+ * real desktops/laptops. Unknown vendors just print the hex. */
+static CHAR16 *pci_vendor(UINT32 v) {
+    switch (v) {
+        case 0x8086: return u"Intel";
+        case 0x1022: return u"AMD";
+        case 0x1002: return u"AMD/ATI";
+        case 0x10de: return u"NVIDIA";
+        case 0x10ec: return u"Realtek";
+        case 0x14e4: return u"Broadcom";
+        case 0x168c: return u"Qualcomm Atheros";
+        case 0x1969: return u"Qualcomm Atheros";
+        case 0x15b3: return u"Mellanox";
+        case 0x144d: return u"Samsung";
+        case 0x1b21: return u"ASMedia";
+        case 0x1b73: return u"Fresco Logic";
+        case 0x1af4: return u"Red Hat (virtio)";
+        case 0x1234: return u"QEMU/Bochs";
+        case 0x8087: return u"Intel (Bluetooth/USB)";
+        case 0x125f: return u"ADATA";
+        case 0x1c5c: return u"SK hynix";
+        case 0x1039: return u"SiS";
+        case 0x1106: return u"VIA";
+        case 0x11ab: return u"Marvell";
+        case 0x197b: return u"JMicron";
+        case 0x104c: return u"Texas Instruments";
+        case 0x1912: return u"Renesas";
+        case 0x1131: return u"Philips/NXP";
+        case 0x1524: return u"ENE Technology";
+        case 0x1180: return u"Ricoh";
+        case 0x14c3: return u"MediaTek";
+        case 0x17cb: return u"Qualcomm";
+        case 0x1d6a: return u"Aquantia";
+        case 0x1de1: return u"Tekram";
+        case 0x1a03: return u"ASPEED";
+        default: return 0;
+    }
+}
 static void cmd_pci(void) {
     int count = 0;
     for (UINT32 bus = 0; bus < 256; bus++)
@@ -1133,6 +1207,8 @@ static void cmd_pci(void) {
                 if ((id & 0xffff) == 0xffff) continue;       /* no device */
                 printhex(bus, 2); putc(u':'); printhex(d, 2); putc(u'.'); printhex(fn, 1);
                 print(u"  "); printhex(id & 0xffff, 4); putc(u':'); printhex(id >> 16, 4);
+                CHAR16 *name = pci_vendor(id & 0xffff);
+                if (name) { print(u"  "); print(name); }
                 print(u"\r\n");
                 count++;
             }
@@ -1453,7 +1529,7 @@ static void cmd_fetch(void) {
 
 /* command names for Tab autocomplete */
 static CHAR16 *CMDS[] = { u"help", u"echo", u"clear", u"ver", u"ls", u"cat", u"write",
-    u"rm", u"mkdir", u"cd", u"grep", u"wc", u"head", u"hexdump", u"touch", u"edit", u"run", u"uname", u"whoami", u"pwd",
+    u"rm", u"mkdir", u"cd", u"boot", u"grep", u"wc", u"head", u"hexdump", u"touch", u"edit", u"run", u"uname", u"whoami", u"pwd",
     u"mem", u"cpu", u"fetch", u"date", u"pci", u"smbios", u"matrix", u"snake", u"gfx", u"view", u"usb", u"fan", u"gui", u"reboot", u"shutdown", 0 };
 
 /* --- oh-my-zsh style inline autosuggestion --- */
@@ -1672,6 +1748,7 @@ static void run(CHAR16 *line) {
     else if (streq(line, u"rm"))      { cmd_rm(args); }
     else if (streq(line, u"mkdir"))   { cmd_mkdir(args); }
     else if (streq(line, u"cd"))      { cmd_cd(args); }
+    else if (streq(line, u"boot"))    { cmd_boot(); }
     else if (streq(line, u"grep"))    { cmd_grep(args); }
     else if (streq(line, u"wc"))      { cmd_wc(args); }
     else if (streq(line, u"head"))    { cmd_head(args); }
